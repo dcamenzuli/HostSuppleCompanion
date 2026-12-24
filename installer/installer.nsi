@@ -4,7 +4,7 @@ RequestExecutionLevel admin
 !include "MUI2.nsh"
 
 !define APP_NAME "Supple Companion Host"
-!define APP_VERSION "0.2.1"
+!define APP_VERSION "0.2.2"
 !define SERVICE_NAME "SuppleCompanionHost"
 !define SERVICE_DISPLAY "Supple Companion Host"
 !define DEFAULT_PORT 47832
@@ -66,6 +66,7 @@ Section "Install" SecMain
   no_existing_service:
 
   File "..\target\release\supple-companion-host.exe"
+  File "..\Host_Checker.ps1"
   File "..\README.md"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
 
@@ -149,6 +150,7 @@ Section "Uninstall"
   Pop $InitOutput
 
   Delete "$INSTDIR\supple-companion-host.exe"
+  Delete "$INSTDIR\Host_Checker.ps1"
   Delete "$INSTDIR\README.md"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"

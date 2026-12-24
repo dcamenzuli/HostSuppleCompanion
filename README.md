@@ -6,7 +6,7 @@ The service listens for HTTP requests on a local network port, checks a bearer t
 
 ## Install
 
-Run `HostSuppleCompanion-Setup-0.2.1.exe` on the Windows host machine. Setup needs administrator rights.
+Run `HostSuppleCompanion-Setup-0.2.2.exe` on the Windows host machine. Setup needs administrator rights.
 
 Setup does these jobs:
 
@@ -19,6 +19,22 @@ Setup does these jobs:
 The finish page has an option to open `connection.txt`. It contains the URL and token to enter in the companion app.
 
 Uninstalling removes the service, the program files and the firewall rule. The files in `C:\ProgramData\SuppleCompanionHost` stay in place so data is not lost.
+
+## Check the host
+
+Setup installs `Host_Checker.ps1` in `C:\Program Files\Supple Companion Host`. Run it from an administrator PowerShell on the host to check the config, service, listener, firewall rule, LAN address and HTTP API.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\Supple Companion Host\Host_Checker.ps1"
+```
+
+From a client PC, pass the host URL and token:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Host_Checker.ps1 -HostUrl "http://192.168.1.50:47832" -Token "YOUR_TOKEN"
+```
+
+The script prints `[OK]`, `[WARN]` and `[FAIL]` lines, shows recent host log lines and service events, and ends with a numbered list of recommended fixes. The exit code is `0` when no failures are found and `1` when a failure is found.
 
 ## Files
 
@@ -38,6 +54,8 @@ Uninstalling removes the service, the program files and the firewall rule. The f
 `connection.txt` lists the URL, token and file paths for the app setup screen.
 
 `host.log` records service start, stop, save and error events.
+
+`C:\Program Files\Supple Companion Host\Host_Checker.ps1` runs the connection checks described above.
 
 ## Command line use
 
@@ -71,7 +89,7 @@ All store routes need an `Authorization: Bearer <token>` header. The token comes
 Returns service status without the token.
 
 ```json
-{ "ok": true, "service": "Supple Companion Host", "version": "0.2.0" }
+{ "ok": true, "service": "Supple Companion Host", "version": "0.2.2" }
 ```
 
 ### `GET /api/v1/ping`
