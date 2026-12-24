@@ -6,7 +6,7 @@ The service listens for HTTP requests on a local network port, checks a bearer t
 
 ## Install
 
-Run `HostSuppleCompanion-Setup-0.2.0.exe` on the Windows host machine. Setup needs administrator rights.
+Run `HostSuppleCompanion-Setup-0.2.1.exe` on the Windows host machine. Setup needs administrator rights.
 
 Setup does these jobs:
 

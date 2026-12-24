@@ -2,7 +2,7 @@ use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::future::Future;
 use std::io::Write;
-use std::net::{IpAddr, SocketAddr, UdpSocket};
+use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -133,30 +133,81 @@ fn save_config(config: &Config) -> Result<(), String> {
     fs::write(&path, text).map_err(|e| format!("Could not write {}: {e}", path.display()))
 }
 
-fn primary_lan_ip() -> Option<IpAddr> {
-    let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
-    socket.connect("8.8.8.8:80").ok()?;
-    socket.local_addr().ok().map(|addr| addr.ip())
+fn interface_penalty(name: &str) -> u8 {
+    let lower = name.to_ascii_lowercase();
+    for keyword in [
+        "vethernet",
+        "wsl",
+        "hyper-v",
+        "vmware",
+        "virtualbox",
+        "virtual",
+        "loopback",
+        "tailscale",
+        "zerotier",
+        "docker",
+        "wireguard",
+        "tap",
+        "tun",
+        "bluetooth",
+        "npcap",
+    ] {
+        if lower.contains(keyword) {
+            return 1;
+        }
+    }
+    0
+}
+
+fn lan_ipv4s() -> Vec<Ipv4Addr> {
+    let mut found: Vec<(u8, String, Ipv4Addr)> = Vec::new();
+    if let Ok(interfaces) = if_addrs::get_if_addrs() {
+        for iface in interfaces {
+            if let if_addrs::IfAddr::V4(v4) = iface.addr {
+                let ip = v4.ip;
+                if ip.is_loopback() || ip.is_unspecified() || ip.is_link_local() {
+                    continue;
+                }
+                let private = ip.is_private();
+                let rank = if private { 0 } else { 2 } + interface_penalty(&iface.name);
+                found.push((rank, iface.name, ip));
+            }
+        }
+    }
+    found.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)).then_with(|| a.2.cmp(&b.2)));
+    let has_private = found.iter().any(|(_, _, ip)| ip.is_private());
+    let mut result = Vec::new();
+    for (_, _, ip) in found {
+        if has_private && !ip.is_private() {
+            continue;
+        }
+        if !result.contains(&ip) {
+            result.push(ip);
+        }
+    }
+    result
 }
 
 fn connection_text(config: &Config) -> String {
     let computer = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "this-pc".to_string());
-    let lan_ip = primary_lan_ip();
-    let mut urls = Vec::new();
-    match (lan_ip, config.bind.as_str()) {
-        (Some(ip), "0.0.0.0") => urls.push(format!("http://{}:{}", ip, config.port)),
-        (_, bind) if bind != "0.0.0.0" => urls.push(format!("http://{}:{}", bind, config.port)),
-        _ => urls.push(format!("http://{}:{}", computer, config.port)),
+    let mut url_lines: Vec<String> = Vec::new();
+    if config.bind == "0.0.0.0" {
+        let ips = lan_ipv4s();
+        for ip in ips {
+            url_lines.push(format!("http://{}:{}", ip, config.port));
+        }
+        if url_lines.is_empty() {
+            url_lines.push(format!("http://{}:{}", computer, config.port));
+        }
+    } else {
+        url_lines.push(format!("http://{}:{}", config.bind, config.port));
     }
-    urls.push(format!("http://127.0.0.1:{}", config.port));
 
-    let mut lines = vec![
-        "Supple Companion Host".to_string(),
-        format!("URL: {}", urls[0]),
-    ];
-    if urls.len() > 1 {
-        lines.push(format!("Local URL: {}", urls[1]));
+    let mut lines = vec!["Supple Companion Host".to_string()];
+    for url in &url_lines {
+        lines.push(format!("URL: {url}"));
     }
+    lines.push(format!("Local URL: http://127.0.0.1:{}", config.port));
     lines.push(format!("Token: {}", config.token));
     lines.push(format!("Config: {}", config_path().display()));
     lines.push(format!("Data file: {}", config.data_file));

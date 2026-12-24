@@ -4,7 +4,7 @@ RequestExecutionLevel admin
 !include "MUI2.nsh"
 
 !define APP_NAME "Supple Companion Host"
-!define APP_VERSION "0.2.0"
+!define APP_VERSION "0.2.1"
 !define SERVICE_NAME "SuppleCompanionHost"
 !define SERVICE_DISPLAY "Supple Companion Host"
 !define DEFAULT_PORT 47832
@@ -49,13 +49,21 @@ Section "Install" SecMain
   SetShellVarContext all
   SetOutPath "$INSTDIR"
 
-  DetailPrint "Stopping existing service if present..."
-  nsExec::ExecToLog 'sc.exe stop ${SERVICE_NAME}'
+  DetailPrint "Checking for an existing service..."
+  nsExec::ExecToStack 'sc.exe query ${SERVICE_NAME}'
   Pop $ServiceCode
-  Sleep 1200
-  nsExec::ExecToLog 'sc.exe delete ${SERVICE_NAME}'
-  Pop $ServiceCode
-  Sleep 800
+  Pop $InitOutput
+  StrCmp $ServiceCode "0" 0 no_existing_service
+    DetailPrint "Stopping existing service..."
+    nsExec::ExecToStack 'sc.exe stop ${SERVICE_NAME}'
+    Pop $ServiceCode
+    Pop $InitOutput
+    Sleep 1200
+    nsExec::ExecToStack 'sc.exe delete ${SERVICE_NAME}'
+    Pop $ServiceCode
+    Pop $InitOutput
+    Sleep 800
+  no_existing_service:
 
   File "..\target\release\supple-companion-host.exe"
   File "..\README.md"
@@ -74,17 +82,38 @@ Section "Install" SecMain
   init_ok:
 
   DetailPrint "Installing Windows service..."
-  nsExec::ExecToLog 'sc.exe create ${SERVICE_NAME} binPath= "$\"$INSTDIR\supple-companion-host.exe$\" service" start= auto DisplayName= "${SERVICE_DISPLAY}"'
+  nsExec::ExecToStack 'sc.exe create ${SERVICE_NAME} binPath= "\"$INSTDIR\supple-companion-host.exe\" service" start= auto DisplayName= "${SERVICE_DISPLAY}"'
   Pop $ServiceCode
-  DetailPrint "sc create exited with $ServiceCode"
+  Pop $InitOutput
+  StrCmp $ServiceCode "0" service_created
+    MessageBox MB_ICONSTOP "Could not install the Windows service.$\r$\n$InitOutput"
+    Abort
+  service_created:
 
   DetailPrint "Adding firewall rule for local network access..."
-  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="${APP_NAME}"'
-  nsExec::ExecToLog 'netsh advfirewall firewall add rule name="${APP_NAME}" dir=in action=allow protocol=TCP localport=${DEFAULT_PORT} profile=private,domain program="$INSTDIR\supple-companion-host.exe"'
+  nsExec::ExecToStack 'netsh advfirewall firewall delete rule name="${APP_NAME}"'
+  Pop $ServiceCode
+  Pop $InitOutput
+  nsExec::ExecToStack 'netsh advfirewall firewall add rule name="${APP_NAME}" dir=in action=allow protocol=TCP localport=${DEFAULT_PORT} profile=private,domain program="$INSTDIR\supple-companion-host.exe"'
+  Pop $ServiceCode
+  Pop $InitOutput
+  StrCmp $ServiceCode "0" firewall_ok
+    MessageBox MB_ICONEXCLAMATION "Could not add the firewall rule. Allow TCP port ${DEFAULT_PORT} on the private network manually.$\r$\n$InitOutput"
+  firewall_ok:
 
   DetailPrint "Starting service..."
-  nsExec::ExecToLog 'sc.exe start ${SERVICE_NAME}'
+  nsExec::ExecToStack 'sc.exe start ${SERVICE_NAME}'
   Pop $ServiceCode
+  Pop $InitOutput
+  StrCmp $ServiceCode "0" service_started
+    MessageBox MB_ICONSTOP "The service was installed but did not start.$\r$\n$InitOutput$\r$\nCheck $DataDir\host.log."
+    Abort
+  service_started:
+  Sleep 1000
+  nsExec::ExecToStack 'sc.exe query ${SERVICE_NAME}'
+  Pop $ServiceCode
+  Pop $InitOutput
+  DetailPrint "$InitOutput"
 
   WriteRegStr HKLM "${UNINST_KEY}" "DisplayName" "${APP_NAME}"
   WriteRegStr HKLM "${UNINST_KEY}" "DisplayVersion" "${APP_VERSION}"
@@ -102,11 +131,22 @@ Section "Uninstall"
   StrCpy $ProgDataRoot "C:\ProgramData"
   StrCpy $DataDir "$ProgDataRoot\SuppleCompanionHost"
 
-  nsExec::ExecToLog 'sc.exe stop ${SERVICE_NAME}'
-  Sleep 1500
-  nsExec::ExecToLog 'sc.exe delete ${SERVICE_NAME}'
-  Sleep 1000
-  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="${APP_NAME}"'
+  nsExec::ExecToStack 'sc.exe query ${SERVICE_NAME}'
+  Pop $ServiceCode
+  Pop $InitOutput
+  StrCmp $ServiceCode "0" 0 uninstall_no_service
+    nsExec::ExecToStack 'sc.exe stop ${SERVICE_NAME}'
+    Pop $ServiceCode
+    Pop $InitOutput
+    Sleep 1500
+    nsExec::ExecToStack 'sc.exe delete ${SERVICE_NAME}'
+    Pop $ServiceCode
+    Pop $InitOutput
+    Sleep 1000
+  uninstall_no_service:
+  nsExec::ExecToStack 'netsh advfirewall firewall delete rule name="${APP_NAME}"'
+  Pop $ServiceCode
+  Pop $InitOutput
 
   Delete "$INSTDIR\supple-companion-host.exe"
   Delete "$INSTDIR\README.md"
