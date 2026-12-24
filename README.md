@@ -6,7 +6,7 @@ The service listens for HTTP requests on a local network port, checks a bearer t
 
 ## Install
 
-Run `HostSuppleCompanion-Setup-0.1.0.exe` on the Windows host machine. Setup needs administrator rights.
+Run `HostSuppleCompanion-Setup-0.2.0.exe` on the Windows host machine. Setup needs administrator rights.
 
 Setup does these jobs:
 
@@ -71,7 +71,7 @@ All store routes need an `Authorization: Bearer <token>` header. The token comes
 Returns service status without the token.
 
 ```json
-{ "ok": true, "service": "Supple Companion Host", "version": "0.1.0" }
+{ "ok": true, "service": "Supple Companion Host", "version": "0.2.0" }
 ```
 
 ### `GET /api/v1/ping`
@@ -110,6 +110,27 @@ Body:
 ```
 
 If `baseRevision` matches the stored revision, the host writes the document, increases the revision and returns the new wrapper. If it does not match, the host returns HTTP `409` with the current wrapper in a `current` field. The app then merges and retries.
+
+### `POST /api/v1/import`
+
+Imports an existing `companion-data.json` from an app-data folder. The body holds the expected revision and the file contents. The file may be a host wrapper with a `document` field or a direct document with a `characters` list.
+
+```json
+{
+  "baseRevision": 0,
+  "data": {
+    "revision": 3,
+    "updatedAt": "2026-12-24T03:00:00.000Z",
+    "document": {
+      "schema": 1,
+      "characters": [],
+      "tombstones": []
+    }
+  }
+}
+```
+
+The host validates the document, checks `baseRevision`, writes the new revision and returns the wrapper. Revision conflicts return HTTP `409` with the current wrapper in a `current` field. Bad data returns HTTP `400`.
 
 Requests larger than 32 MiB are rejected.
 

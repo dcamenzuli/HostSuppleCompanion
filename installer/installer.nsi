@@ -4,7 +4,7 @@ RequestExecutionLevel admin
 !include "MUI2.nsh"
 
 !define APP_NAME "Supple Companion Host"
-!define APP_VERSION "0.1.0"
+!define APP_VERSION "0.2.0"
 !define SERVICE_NAME "SuppleCompanionHost"
 !define SERVICE_DISPLAY "Supple Companion Host"
 !define DEFAULT_PORT 47832

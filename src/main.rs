@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::{SecondsFormat, Utc};
 use rand::distributions::Alphanumeric;
@@ -46,6 +46,13 @@ struct StoreFile {
 struct PutBody {
     base_revision: u64,
     document: Value,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ImportBody {
+    base_revision: u64,
+    data: Value,
 }
 
 struct AppState {
@@ -323,6 +330,86 @@ async fn put_store(
     Json(next).into_response()
 }
 
+fn extract_import_document(data: &Value) -> Result<Value, String> {
+    let document = match data.get("document") {
+        Some(doc) => doc.clone(),
+        None => data.clone(),
+    };
+    let Some(obj) = document.as_object() else {
+        return Err("Imported data must be a JSON object.".to_string());
+    };
+    let Some(characters) = obj.get("characters") else {
+        return Err("Imported data does not contain a characters list.".to_string());
+    };
+    if !characters.is_array() {
+        return Err("Imported characters value must be an array.".to_string());
+    }
+    let tombstones = match obj.get("tombstones") {
+        Some(items) if items.is_array() => items.clone(),
+        _ => json!([]),
+    };
+    let schema = obj.get("schema").and_then(Value::as_u64).unwrap_or(1);
+    Ok(json!({
+        "schema": schema,
+        "characters": characters.clone(),
+        "tombstones": tombstones
+    }))
+}
+
+async fn import_store(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(body): Json<ImportBody>,
+) -> Response {
+    if !authorized(&headers, &state.config.token) {
+        return unauthorized();
+    }
+    let document = match extract_import_document(&body.data) {
+        Ok(doc) => doc,
+        Err(message) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": "invalid_import", "message": message })),
+            )
+                .into_response();
+        }
+    };
+
+    let _guard = state.store_lock.lock().unwrap();
+    let path = Path::new(&state.config.data_file);
+    let current = match read_store(path) {
+        Ok(store) => store,
+        Err(err) => return internal_error(err),
+    };
+    if body.base_revision != current.revision {
+        log(&format!(
+            "rejected import: base revision {} but current is {}",
+            body.base_revision, current.revision
+        ));
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({ "error": "revision_mismatch", "current": current })),
+        )
+            .into_response();
+    }
+
+    let count = document
+        .get("characters")
+        .and_then(Value::as_array)
+        .map(|items| items.len())
+        .unwrap_or(0);
+    let next = StoreFile {
+        revision: current.revision + 1,
+        updated_at: Some(now_iso()),
+        document: Some(document),
+    };
+    if let Err(err) = write_store_atomic(path, &next) {
+        return internal_error(err);
+    }
+    log(&format!("imported revision {} with {} characters", next.revision, count));
+    Json(next).into_response()
+}
+
 async fn serve<F>(config: Config, shutdown: F) -> Result<(), String>
 where
     F: Future<Output = ()> + Send + 'static,
@@ -335,6 +422,7 @@ where
         .route("/health", get(health))
         .route("/api/v1/ping", get(ping))
         .route("/api/v1/store", get(get_store).put(put_store))
+        .route("/api/v1/import", post(import_store))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .with_state(state);
 
@@ -631,6 +719,27 @@ mod tests {
         assert!(authorized(&headers, "abc123"));
         assert!(!authorized(&headers, "abc124"));
         assert!(!authorized(&headers, "abc"));
+    }
+
+    #[test]
+    fn import_accepts_wrapper_and_document() {
+        let wrapper = json!({
+            "revision": 2,
+            "updatedAt": "2026-12-24T03:00:00.000Z",
+            "document": {
+                "schema": 1,
+                "characters": [{ "id": "chr_1" }],
+                "tombstones": []
+            }
+        });
+        let from_wrapper = extract_import_document(&wrapper).unwrap();
+        assert_eq!(from_wrapper["characters"].as_array().unwrap().len(), 1);
+
+        let direct = json!({ "characters": [{ "id": "chr_2" }] });
+        let from_direct = extract_import_document(&direct).unwrap();
+        assert_eq!(from_direct["characters"][0]["id"], "chr_2");
+
+        assert!(extract_import_document(&json!({ "hello": "world" })).is_err());
     }
 
     #[test]
